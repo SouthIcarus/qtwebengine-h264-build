@@ -33,7 +33,8 @@ runs:
       shell: pwsh
       run: |
         Get-PSDrive C,D -ErrorAction SilentlyContinue | Format-Table Name,@{n='FreeGB';e={[math]::Round($_.Free/1GB)}}
-        python -m pip install --disable-pip-version-check --no-cache-dir "html5lib==1.1" "ninja==1.13.0"
+        python -m pip install --disable-pip-version-check --no-cache-dir "html5lib==1.1" "spdx-tools==0.8.5" "ninja==1.13.0"
+        python -c "import html5lib, spdx_tools; print('python deps OK')"
         choco install -y --no-progress winflexbison3 gperf zstandard
         # Qt from Qt's official repository: only the needed modules, each archive checked against its .sha1
         $v = $env:QT_VERSION; $n = $v -replace '\.', ''
@@ -87,7 +88,7 @@ runs:
         for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do set VS=%%i
         call "%VS%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
         mkdir C:\w\b && cd /d C:\w\b
-        call "%QTBIN%\qt-configure-module.bat" C:\w\src -webengine-proprietary-codecs -- -DCMAKE_BUILD_TYPE=Release -DFEATURE_qtwebengine_quick_build=OFF -DFEATURE_qtpdf_build=OFF -DFEATURE_qtpdf_quick_build=OFF -DFEATURE_qtpdf_widgets_build=OFF || exit /b 1
+        call "%QTBIN%\qt-configure-module.bat" C:\w\src -webengine-proprietary-codecs -- "-DPython3_EXECUTABLE=%pythonLocation%\python.exe" -DCMAKE_BUILD_TYPE=Release -DFEATURE_qtwebengine_quick_build=OFF -DFEATURE_qtpdf_build=OFF -DFEATURE_qtpdf_quick_build=OFF -DFEATURE_qtpdf_widgets_build=OFF || exit /b 1
         findstr /i "proprietary" C:\w\b\config.summary
 
     - name: Take the build folder of the stage before
