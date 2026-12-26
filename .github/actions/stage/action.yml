@@ -60,7 +60,10 @@ runs:
         }
         Remove-Item -Recurse C:\qtdl
         Get-ChildItem C:\Qt | Format-Table Name
-        if (-not (Test-Path "C:\Qt\$v\msvc2022_64\bin\qt-configure-module.bat")) { throw "Qt layout not as expected" }
+        $cfg = Get-ChildItem C:\Qt -Recurse -Filter qt-configure-module.bat | Select-Object -First 1
+        if (-not $cfg) { throw "qt-configure-module.bat not found under C:\Qt" }
+        Write-Host "Qt tools in $($cfg.DirectoryName)"
+        "QTBIN=$($cfg.DirectoryName)" >> $env:GITHUB_ENV
 
     - name: Source (official, SHA-256 checked) - stage 1 only
       if: inputs.prev_done != 'true' && inputs.stage == '1'
@@ -84,7 +87,7 @@ runs:
         for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do set VS=%%i
         call "%VS%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
         mkdir C:\w\b && cd /d C:\w\b
-        call C:\Qt\%QT_VERSION%\msvc2022_64\bin\qt-configure-module.bat C:\w\src -webengine-proprietary-codecs -- -DCMAKE_BUILD_TYPE=Release -DFEATURE_qtwebengine_quick_build=OFF -DFEATURE_qtpdf_build=OFF -DFEATURE_qtpdf_quick_build=OFF -DFEATURE_qtpdf_widgets_build=OFF || exit /b 1
+        call "%QTBIN%\qt-configure-module.bat" C:\w\src -webengine-proprietary-codecs -- -DCMAKE_BUILD_TYPE=Release -DFEATURE_qtwebengine_quick_build=OFF -DFEATURE_qtpdf_build=OFF -DFEATURE_qtpdf_quick_build=OFF -DFEATURE_qtpdf_widgets_build=OFF || exit /b 1
         findstr /i "proprietary" C:\w\b\config.summary
 
     - name: Take the build folder of the stage before
