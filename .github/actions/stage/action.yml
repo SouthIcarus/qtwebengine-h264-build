@@ -107,9 +107,11 @@ runs:
         "done=true" >> $env:GITHUB_OUTPUT
 
     - name: Hand the build folder to the next stage
+      id: hand
       if: inputs.prev_done != 'true' && steps.build.outputs.done == 'false'
       shell: pwsh
       run: |
+        "next=$([int]'${{ inputs.stage }}' + 1)" >> $env:GITHUB_OUTPUT
         New-Item -ItemType Directory -Force C:\t | Out-Null
         cmd /c "tar -cf - -C C:\w src b cut-time.txt | zstd -T0 -3 -q -o C:\t\tree.tar.zst"
         if ($LASTEXITCODE) { throw "pack failed" }
@@ -119,7 +121,7 @@ runs:
       if: inputs.prev_done != 'true' && steps.build.outputs.done == 'false'
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
-        name: tree-${{ fromJSON(inputs.stage) + 1 }}
+        name: tree-${{ steps.hand.outputs.next }}
         path: C:\t\tree.tar.zst
         retention-days: 1
         compression-level: 0
