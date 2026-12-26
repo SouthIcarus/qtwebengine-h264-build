@@ -1,0 +1,163 @@
+# Builds Qt WebEngine (the browser engine inside PySide6) with H.264 / AAC video.
+# Source: Qt's official release, checked against Qt's SHA-256. Tools: pinned versions; GitHub actions pinned by commit.
+# The finished engine is kept for 1 day only (patents: it is for one home PC, not for sharing).
+# Start by hand only (Actions -> "Build engine" -> Run workflow). No secrets are used.
+name: Build engine
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-engine
+  cancel-in-progress: false
+
+env:
+  QT_VERSION: "6.12.1"
+  WE_VERSION: "6.140.1"
+  WE_SHA256: "41178e50c07c5c2d33e6852b7eca50a45124a492872fc0cad6ad056cb4e6f9d3"
+  AQT_VERSION: "3.3.0"
+  PYSIDE_VERSION: "6.12.1"
+
+jobs:
+  stage1:
+    runs-on: windows-2022
+    timeout-minutes: 355
+    outputs:
+      done: ${{ steps.s.outputs.done }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+      - id: s
+        uses: ./.github/actions/stage
+        with:
+          stage: "1"
+          prev_done: ${{ 'false' }}
+
+  stage2:
+    needs: stage1
+    runs-on: windows-2022
+    timeout-minutes: 355
+    outputs:
+      done: ${{ steps.s.outputs.done }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+      - id: s
+        uses: ./.github/actions/stage
+        with:
+          stage: "2"
+          prev_done: ${{ needs.stage1.outputs.done }}
+
+  stage3:
+    needs: stage2
+    runs-on: windows-2022
+    timeout-minutes: 355
+    outputs:
+      done: ${{ steps.s.outputs.done }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+      - id: s
+        uses: ./.github/actions/stage
+        with:
+          stage: "3"
+          prev_done: ${{ needs.stage2.outputs.done }}
+
+  stage4:
+    needs: stage3
+    runs-on: windows-2022
+    timeout-minutes: 355
+    outputs:
+      done: ${{ steps.s.outputs.done }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+      - id: s
+        uses: ./.github/actions/stage
+        with:
+          stage: "4"
+          prev_done: ${{ needs.stage3.outputs.done }}
+
+  stage5:
+    needs: stage4
+    runs-on: windows-2022
+    timeout-minutes: 355
+    outputs:
+      done: ${{ steps.s.outputs.done }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+      - id: s
+        uses: ./.github/actions/stage
+        with:
+          stage: "5"
+          prev_done: ${{ needs.stage4.outputs.done }}
+
+  stage6:
+    needs: stage5
+    runs-on: windows-2022
+    timeout-minutes: 355
+    outputs:
+      done: ${{ steps.s.outputs.done }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+      - id: s
+        uses: ./.github/actions/stage
+        with:
+          stage: "6"
+          prev_done: ${{ needs.stage5.outputs.done }}
+
+  probe:
+    needs: stage6
+    if: needs.stage6.outputs.done == 'true'
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: engine
+          path: C:\e
+      - name: Swap the engine into a fresh PySide6 and play H.264
+        shell: pwsh
+        run: |
+          python -m pip install --disable-pip-version-check --no-cache-dir "pyside6==${env:PYSIDE_VERSION}"
+          $zip = Get-ChildItem C:\e\*.zip | Select-Object -First 1
+          $want = (Get-Content "$($zip.FullName).sha256").Split(" ")[0]
+          if ((Get-FileHash $zip.FullName -Algorithm SHA256).Hash.ToLower() -ne $want) { throw "zip SHA-256 mismatch" }
+          7z x $zip.FullName -oC:\eng -y | Out-Null
+          python probe/swap.py C:\eng
+          python probe/codec_probe.py

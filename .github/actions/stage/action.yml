@@ -1,0 +1,157 @@
+name: Build stage
+description: >
+  One stage of the Qt WebEngine build. GitHub stops a job after 6 hours and Chromium takes longer, so the build runs in
+  stages: each stage takes the build folder of the stage before, builds for at most BUDGET minutes, and hands the folder on.
+  The stage that finishes installs the engine, packs it with its SHA-256, and marks the run done.
+inputs:
+  stage:
+    description: stage number (1 starts from the source)
+    required: true
+  prev_done:
+    description: "'true' when an earlier stage already finished the build"
+    required: true
+  budget_minutes:
+    description: minutes of compiling in this stage
+    required: false
+    default: "290"
+outputs:
+  done:
+    description: "'true' when the build is finished (in this or an earlier stage)"
+    value: ${{ steps.build.outputs.done }}
+runs:
+  using: composite
+  steps:
+    - name: Skip (already built)
+      if: inputs.prev_done == 'true'
+      shell: pwsh
+      run: |
+        "done=true" >> $env:GITHUB_OUTPUT
+        Write-Host "An earlier stage finished the build."
+
+    - name: Tools (pinned)
+      if: inputs.prev_done != 'true'
+      shell: pwsh
+      run: |
+        Get-PSDrive C,D -ErrorAction SilentlyContinue | Format-Table Name,@{n='FreeGB';e={[math]::Round($_.Free/1GB)}}
+        python -m pip install --disable-pip-version-check --no-cache-dir "aqtinstall==${env:AQT_VERSION}" "html5lib==1.1" "ninja==1.13.0"
+        choco install -y --no-progress winflexbison3 gperf zstandard
+        aqt install-qt windows desktop $env:QT_VERSION win64_msvc2022_64 -O C:\Qt -m qtwebchannel qtpositioning
+
+    - name: Source (official, SHA-256 checked) - stage 1 only
+      if: inputs.prev_done != 'true' && inputs.stage == '1'
+      shell: pwsh
+      run: |
+        $url = "https://download.qt.io/official_releases/qtwebengine/6.140/${env:WE_VERSION}/src/qtwebengine-everywhere-src-${env:WE_VERSION}.tar.xz"
+        New-Item -ItemType Directory -Force C:\w | Out-Null
+        curl.exe -fsSL --proto '=https' --retry 5 -o C:\w\src.tar.xz $url
+        $got = (Get-FileHash C:\w\src.tar.xz -Algorithm SHA256).Hash.ToLower()
+        if ($got -ne $env:WE_SHA256) { throw "Source SHA-256 mismatch: $got" }
+        Write-Host "Source SHA-256 OK: $got"
+        7z x C:\w\src.tar.xz -oC:\w -y | Out-Null
+        7z x "C:\w\src.tar" -oC:\w -y | Out-Null
+        Rename-Item "C:\w\qtwebengine-everywhere-src-${env:WE_VERSION}" C:\w\src
+        Remove-Item C:\w\src.tar.xz, C:\w\src.tar
+
+    - name: Configure - stage 1 only
+      if: inputs.prev_done != 'true' && inputs.stage == '1'
+      shell: cmd
+      run: |
+        for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do set VS=%%i
+        call "%VS%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+        mkdir C:\w\b && cd /d C:\w\b
+        call C:\Qt\%QT_VERSION%\msvc2022_64\bin\qt-configure-module.bat C:\w\src -webengine-proprietary-codecs -- -DCMAKE_BUILD_TYPE=Release -DFEATURE_qtwebengine_quick_build=OFF -DFEATURE_qtpdf_build=OFF -DFEATURE_qtpdf_quick_build=OFF -DFEATURE_qtpdf_widgets_build=OFF || exit /b 1
+        findstr /i "proprietary" C:\w\b\config.summary
+
+    - name: Take the build folder of the stage before
+      if: inputs.prev_done != 'true' && inputs.stage != '1'
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: tree-${{ inputs.stage }}
+        path: C:\t
+
+    - name: Unpack the build folder
+      if: inputs.prev_done != 'true' && inputs.stage != '1'
+      shell: pwsh
+      run: |
+        New-Item -ItemType Directory -Force C:\w | Out-Null
+        cmd /c "zstd -d -c C:\t\tree.tar.zst | tar -xf - -C C:\w"
+        if ($LASTEXITCODE) { throw "unpack failed" }
+        Remove-Item -Recurse C:\t
+        # a compile cut off by the time limit can leave a half-written file: delete what was written in its last minutes
+        $cut = Get-Content C:\w\cut-time.txt -ErrorAction SilentlyContinue
+        if ($cut) {
+          $since = [datetime]::Parse($cut).AddMinutes(-10)
+          $half = Get-ChildItem C:\w\b -Recurse -File -Include *.obj,*.lib,*.pdb,*.res,*.dll,*.exe | Where-Object LastWriteTimeUtc -gt $since
+          Write-Host "Removing $($half.Count) files written just before the cut"
+          $half | Remove-Item -Force
+        }
+
+    - name: Build (time-boxed)
+      id: build
+      if: inputs.prev_done != 'true'
+      shell: pwsh
+      run: |
+        $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+        $cmd = "call `"$vs\VC\Auxiliary\Build\vcvars64.bat`" && cd /d C:\w\b && ninja -j 4"
+        $p = Start-Process cmd.exe -ArgumentList "/c", $cmd -NoNewWindow -PassThru
+        $finished = $p.WaitForExit([int]${{ inputs.budget_minutes }} * 60 * 1000)
+        if (-not $finished) {
+          Write-Host "Time budget used: stopping this stage and handing the folder on."
+          & taskkill /T /F /PID $p.Id | Out-Null
+          Start-Sleep 10
+          (Get-Date).ToUniversalTime().ToString("o") | Set-Content C:\w\cut-time.txt
+          "done=false" >> $env:GITHUB_OUTPUT
+          exit 0
+        }
+        if ($p.ExitCode -ne 0) { throw "ninja failed with exit code $($p.ExitCode)" }
+        "done=true" >> $env:GITHUB_OUTPUT
+
+    - name: Hand the build folder to the next stage
+      if: inputs.prev_done != 'true' && steps.build.outputs.done == 'false'
+      shell: pwsh
+      run: |
+        New-Item -ItemType Directory -Force C:\t | Out-Null
+        cmd /c "tar -cf - -C C:\w src b cut-time.txt | zstd -T0 -3 -q -o C:\t\tree.tar.zst"
+        if ($LASTEXITCODE) { throw "pack failed" }
+        "{0:N1} GB" -f ((Get-Item C:\t\tree.tar.zst).Length/1GB)
+
+    - name: Upload the build folder
+      if: inputs.prev_done != 'true' && steps.build.outputs.done == 'false'
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: tree-${{ fromJSON(inputs.stage) + 1 }}
+        path: C:\t\tree.tar.zst
+        retention-days: 1
+        compression-level: 0
+
+    - name: Install and pack the engine
+      if: inputs.prev_done != 'true' && steps.build.outputs.done == 'true'
+      shell: pwsh
+      run: |
+        cmake --install C:\w\b --prefix C:\out
+        $pkg = "qtwebengine-h264-${env:WE_VERSION}-qt${env:QT_VERSION}-codecs"
+        New-Item -ItemType Directory -Force "C:\p\$pkg" | Out-Null
+        foreach ($f in "Qt6WebEngineCore.dll","Qt6WebEngineWidgets.dll") { Copy-Item "C:\out\bin\$f" "C:\p\$pkg\" }
+        $proc = Get-ChildItem C:\out -Recurse -Filter QtWebEngineProcess.exe | Select-Object -First 1
+        Copy-Item $proc.FullName "C:\p\$pkg\"
+        Copy-Item -Recurse C:\out\resources "C:\p\$pkg\resources"
+        New-Item -ItemType Directory -Force "C:\p\$pkg\translations" | Out-Null
+        Copy-Item -Recurse C:\out\translations\qtwebengine_locales "C:\p\$pkg\translations\qtwebengine_locales"
+        Copy-Item C:\w\b\config.summary "C:\p\$pkg\config.summary"
+        Get-ChildItem "C:\p\$pkg" -Recurse -File | ForEach-Object {
+          "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.FullName.Substring(("C:\p\$pkg\").Length)
+        } | Set-Content "C:\p\$pkg\SHA256SUMS.txt"
+        7z a "C:\p\$pkg.zip" "C:\p\$pkg\*" | Out-Null
+        (Get-FileHash "C:\p\$pkg.zip" -Algorithm SHA256).Hash.ToLower() + "  $pkg.zip" | Set-Content "C:\p\$pkg.zip.sha256"
+        Get-Content "C:\p\$pkg.zip.sha256"
+
+    - name: Upload the engine (kept 1 day only)
+      if: inputs.prev_done != 'true' && steps.build.outputs.done == 'true'
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: engine
+        path: |
+          C:\p\*.zip
+          C:\p\*.zip.sha256
+        retention-days: 1
+        compression-level: 0
