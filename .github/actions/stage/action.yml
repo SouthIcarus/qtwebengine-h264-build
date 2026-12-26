@@ -33,9 +33,34 @@ runs:
       shell: pwsh
       run: |
         Get-PSDrive C,D -ErrorAction SilentlyContinue | Format-Table Name,@{n='FreeGB';e={[math]::Round($_.Free/1GB)}}
-        python -m pip install --disable-pip-version-check --no-cache-dir "aqtinstall==${env:AQT_VERSION}" "html5lib==1.1" "ninja==1.13.0"
+        python -m pip install --disable-pip-version-check --no-cache-dir "html5lib==1.1" "ninja==1.13.0"
         choco install -y --no-progress winflexbison3 gperf zstandard
-        aqt install-qt windows desktop $env:QT_VERSION win64_msvc2022_64 -O C:\Qt -m qtwebchannel qtpositioning
+        # Qt from Qt's official repository: only the needed modules, each archive checked against its .sha1
+        $v = $env:QT_VERSION; $n = $v -replace '\.', ''
+        $repo = "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_$n/qt6_${n}_msvc2022_64"
+        $want = @{
+          "qt.qt6.$n.win64_msvc2022_64" = '(qtbase|qtdeclarative|qtsvg|qttools|qttranslations)-Windows'
+          "qt.qt6.$n.addons.qtwebchannel.win64_msvc2022_64" = 'qtwebchannel-Windows'
+          "qt.qt6.$n.addons.qtpositioning.win64_msvc2022_64" = 'qtpositioning-Windows'
+        }
+        New-Item -ItemType Directory -Force C:\Qt, C:\qtdl | Out-Null
+        foreach ($pkg in $want.Keys) {
+          $html = (Invoke-WebRequest -UseBasicParsing "$repo/$pkg/").Content
+          $files = [regex]::Matches($html, 'href="([^"/?]+\.7z)"') | ForEach-Object { $_.Groups[1].Value } |
+                   Where-Object { $_ -match $want[$pkg] } | Sort-Object -Unique
+          if (-not $files) { throw "no archives found in $pkg" }
+          foreach ($f in $files) {
+            curl.exe -fsSL --proto '=https' --retry 5 -o "C:\qtdl\$f" "$repo/$pkg/$f"
+            $expect = ((curl.exe -fsSL --proto '=https' "$repo/$pkg/$f.sha1") -split '\s+')[0].ToLower()
+            $got = (Get-FileHash "C:\qtdl\$f" -Algorithm SHA1).Hash.ToLower()
+            if ($got -ne $expect) { throw "SHA-1 mismatch: $f" }
+            7z x "C:\qtdl\$f" -oC:\Qt -y | Out-Null
+            Write-Host "OK $f"
+          }
+        }
+        Remove-Item -Recurse C:\qtdl
+        Get-ChildItem C:\Qt | Format-Table Name
+        if (-not (Test-Path "C:\Qt\$v\msvc2022_64\bin\qt-configure-module.bat")) { throw "Qt layout not as expected" }
 
     - name: Source (official, SHA-256 checked) - stage 1 only
       if: inputs.prev_done != 'true' && inputs.stage == '1'

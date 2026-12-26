@@ -1,5 +1,5 @@
 # Builds Qt WebEngine (the browser engine inside PySide6) with H.264 / AAC video.
-# Source: Qt's official release, checked against Qt's SHA-256. Tools: pinned versions; GitHub actions pinned by commit.
+# Source: Qt's official release, checked against Qt's SHA-256. Qt modules from Qt's official repository (SHA-1 checked); tools pinned; GitHub actions pinned by commit.
 # The finished engine is kept for 1 day only (patents: it is for one home PC, not for sharing).
 # Start by hand only (Actions -> "Build engine" -> Run workflow). No secrets are used.
 name: Build engine
@@ -18,7 +18,6 @@ env:
   QT_VERSION: "6.12.1"
   WE_VERSION: "6.140.1"
   WE_SHA256: "41178e50c07c5c2d33e6852b7eca50a45124a492872fc0cad6ad056cb4e6f9d3"
-  AQT_VERSION: "3.3.0"
   PYSIDE_VERSION: "6.12.1"
 
 jobs:
