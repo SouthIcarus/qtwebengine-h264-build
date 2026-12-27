@@ -88,10 +88,13 @@ runs:
         for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do set VS=%%i
         call "%VS%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
         mkdir C:\w\b && cd /d C:\w\b
-        call "%QTBIN%\qt-configure-module.bat" C:\w\src -webengine-proprietary-codecs -- "-DPython3_EXECUTABLE=%pythonLocation%\python.exe" -DCMAKE_BUILD_TYPE=Release -DCMAKE_CONFIGURATION_TYPES=Release -DCMAKE_DEFAULT_BUILD_TYPE=Release -DFEATURE_qtwebengine_quick_build=OFF -DFEATURE_qtpdf_build=OFF -DFEATURE_qtpdf_quick_build=OFF -DFEATURE_qtpdf_widgets_build=OFF || exit /b 1
+        rem The official Qt is multi-config: its qt-configure-module always passes -G "Ninja Multi-Config" and forces RelWithDebInfo;Debug, so WebEngine builds Chromium twice, Debug first (run 51938103114 ran out of disk; 52072457643 refused CMAKE_CONFIGURATION_TYPES). Call CMake as that wrapper does, but with the single-config Ninja generator and Release.
+        cmake -G Ninja "-DCMAKE_TOOLCHAIN_FILE=%QTBIN%\..\lib\cmake\Qt6\qt.toolchain.cmake" -DQT_USE_ORIGINAL_COMPILER=ON "-DPython3_EXECUTABLE=%pythonLocation%\python.exe" -DCMAKE_BUILD_TYPE=Release -DFEATURE_qtwebengine_quick_build=OFF -DFEATURE_qtpdf_build=OFF -DFEATURE_qtpdf_quick_build=OFF -DFEATURE_qtpdf_widgets_build=OFF -DQT_INTERNAL_CALLED_FROM_CONFIGURE:BOOL=TRUE -DFEATURE_webengine_proprietary_codecs=ON C:/w/src || exit /b 1
         findstr /i "proprietary" C:\w\b\config.summary
-        rem The official Qt is multi-config (RelWithDebInfo;Debug): without the lines above it builds a Debug engine first (run 51938103114 ran out of disk). Stop if anything but Release is configured.
-        findstr /r /c:"^CMAKE_CONFIGURATION_TYPES:[A-Z]*=Release$" C:\w\b\CMakeCache.txt || (echo Not a Release-only configuration & exit /b 1)
+        rem Stop unless this is a single Release build with the codecs on.
+        findstr /r /c:"^CMAKE_GENERATOR:INTERNAL=Ninja$" C:\w\b\CMakeCache.txt || (echo Not the single-config Ninja generator & exit /b 1)
+        findstr /r /c:"^CMAKE_BUILD_TYPE:[A-Z]*=Release$" C:\w\b\CMakeCache.txt || (echo Not a Release build & exit /b 1)
+        findstr /r /c:"^FEATURE_webengine_proprietary_codecs:BOOL=ON$" C:\w\b\CMakeCache.txt || (echo Codecs not on & exit /b 1)
 
     - name: Take the build folder of the stage before
       if: inputs.prev_done != 'true' && inputs.stage != '1'
