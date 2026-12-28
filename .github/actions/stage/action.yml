@@ -17,11 +17,12 @@ inputs:
 outputs:
   done:
     description: "'true' when the build is finished (in this or an earlier stage)"
-    value: ${{ steps.build.outputs.done }}
+    value: ${{ steps.skip.outputs.done || steps.build.outputs.done }}
 runs:
   using: composite
   steps:
     - name: Skip (already built)
+      id: skip
       if: inputs.prev_done == 'true'
       shell: pwsh
       run: |
